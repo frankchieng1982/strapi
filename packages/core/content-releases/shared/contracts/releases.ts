@@ -1,5 +1,5 @@
 import type { Entity } from '../types';
-import type { ReleaseAction } from './release-actions';
+import type { ReleaseAction, ReleaseActionValidation } from './release-actions';
 import type { UserInfo } from '../types';
 import { errors } from '@strapi/utils';
 import type { SanitizedAdminUser } from '@strapi/admin/strapi-admin';
@@ -197,5 +197,43 @@ export declare namespace PublishRelease {
       totalUnpublishedEntries: number;
     };
     error?: errors.ApplicationError | errors.ValidationError;
+  }
+}
+
+export interface ActionValidationItem {
+  actionId: ReleaseAction['id'];
+  contentType: ReleaseAction['contentType'];
+  entryDocumentId: ReleaseAction['entryDocumentId'];
+  locale?: string;
+  type: ReleaseAction['type'];
+  validation: ReleaseActionValidation;
+}
+
+export interface ReleaseValidationSummary {
+  total: number;
+  ready: number;
+  blocked: number;
+}
+
+/**
+ * GET /content-releases/:id/validation-check - Get pre-publication validation check for a release
+ */
+export declare namespace GetReleaseValidationCheck {
+  export interface Request {
+    state: {
+      userAbility: {};
+    };
+    params: {
+      id: Release['id'];
+    };
+  }
+
+  export interface Response {
+    data: {
+      isValid: boolean;
+      actionValidations: ActionValidationItem[];
+      summary: ReleaseValidationSummary;
+    };
+    error?: errors.ApplicationError | errors.NotFoundError;
   }
 }
