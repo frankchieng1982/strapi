@@ -393,18 +393,33 @@ const createReleaseService = ({ strapi }: { strapi: Core.Strapi }) => {
             throw new errors.ValidationError('Release failed to publish');
           }
 
+          strapi.log.info(`[Content Releases] Starting to publish release ${lockedRelease.name}`);
+
+          // ========== Preflight validation (before try-catch) ==========
+          // This validation includes:
+          // - Field validation for each entry
+          // - Review workflow stage requirements
+          // - Locale availability and validation (for i18n content types)
+          //
+          // If this fails, we throw a ValidationError directly (outside try-catch),
+          // which will rollback the transaction and NOT mark the release as 'failed'.
+          // This is intentional: preflight validation failures are recoverable
+          // (user can fix the content and retry), so we should keep the
+          // release status as 'blocked' (set by updateReleaseStatus).
+          const validation = await validateRelease(releaseId);
+
+          if (!validation.isValid) {
+            const blockedCount = validation.summary.blocked;
+            throw new errors.ValidationError(
+              `Cannot publish: ${blockedCount} ${blockedCount === 1 ? 'entry' : 'entries'} failed validation. Please fix the validation issues before publishing.`
+            );
+          }
+
+          // ========== Actual publish operation (in try-catch) ==========
+          // Only errors during the actual publish/unpublish operations
+          // (strapi.documents().publish/unpublish) should mark the release as 'failed'.
+          // These are unrecoverable errors that need manual investigation.
           try {
-            strapi.log.info(`[Content Releases] Starting to publish release ${lockedRelease.name}`);
-
-            const validation = await validateRelease(releaseId);
-
-            if (!validation.isValid) {
-              const blockedCount = validation.summary.blocked;
-              throw new errors.ValidationError(
-                `Cannot publish: ${blockedCount} ${blockedCount === 1 ? 'entry' : 'entries'} failed validation. Please fix the validation issues before publishing.`
-              );
-            }
-
             const formattedActions = await getFormattedActions(releaseId);
 
             // Publish content types in dependency order so that when entity A has a relation
