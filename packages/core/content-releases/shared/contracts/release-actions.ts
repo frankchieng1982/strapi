@@ -13,6 +13,19 @@ export type ReleaseActionEntry = Modules.Documents.AnyDocument & {
   locale?: string;
 };
 
+export interface ValidationCheckItem {
+  type: 'fields' | 'reviewStage' | 'locales' | 'requiredLocale';
+  label: string;
+  isValid: boolean;
+  message: string;
+  details?: any;
+}
+
+export interface ReleaseActionValidation {
+  isValid: boolean;
+  checks: ValidationCheckItem[];
+}
+
 export interface ReleaseAction extends Entity {
   type: 'publish' | 'unpublish';
   entry: ReleaseActionEntry;
@@ -22,6 +35,7 @@ export interface ReleaseAction extends Entity {
   release: Release;
   isEntryValid: boolean;
   status: 'draft' | 'published' | 'modified';
+  validation?: ReleaseActionValidation;
 }
 
 export interface FormattedReleaseAction extends Entity {

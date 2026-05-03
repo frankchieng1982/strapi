@@ -44,6 +44,7 @@ import { RelativeTime } from '../components/RelativeTime';
 import { ReleaseActionMenu } from '../components/ReleaseActionMenu';
 import { ReleaseActionOptions } from '../components/ReleaseActionOptions';
 import { ReleaseModal, FormValues } from '../components/ReleaseModal';
+import { ValidationSummaryPanel } from '../components/ValidationSummaryPanel';
 import { PERMISSIONS } from '../constants';
 import {
   GetReleaseActionsQueryParams,
@@ -54,6 +55,7 @@ import {
   useUpdateReleaseActionMutation,
   usePublishReleaseMutation,
   useDeleteReleaseMutation,
+  useGetReleaseValidationCheckQuery,
   releaseApi,
 } from '../services/release';
 import { useTypedDispatch } from '../store/hooks';
@@ -66,6 +68,10 @@ import type {
   ReleaseAction,
   ReleaseActionGroupBy,
 } from '../../../shared/contracts/release-actions';
+import type {
+  ActionValidationItem,
+  ReleaseValidationSummary,
+} from '../../../shared/contracts/releases';
 
 /* -------------------------------------------------------------------------------------------------
  * ReleaseDetailsLayout
@@ -80,13 +86,20 @@ const ReleaseInfoWrapper = styled(Flex)`
 interface ReleaseDetailsLayoutProps {
   toggleEditReleaseModal: () => void;
   toggleWarningSubmit: () => void;
-  children: React.ReactNode;
+  children?: React.ReactNode;
+  validationData?: {
+    isValid: boolean;
+    summary: { total: number; ready: number; blocked: number };
+  } | null;
+  isValidationLoading: boolean;
 }
 
 const ReleaseDetailsLayout = ({
   toggleEditReleaseModal,
   toggleWarningSubmit,
   children,
+  validationData,
+  isValidationLoading,
 }: ReleaseDetailsLayoutProps) => {
   const { formatMessage, formatDate, formatTime } = useIntl();
   const { releaseId } = useParams<{ releaseId: string }>();
@@ -109,6 +122,11 @@ const ReleaseDetailsLayout = ({
   const { trackUsage } = useTracking();
 
   const release = data?.data;
+
+  const isPublishDisabled =
+    release?.actions.meta.count === 0 ||
+    !validationData?.isValid ||
+    validationData?.summary.blocked! > 0;
 
   const handlePublishRelease = (id: string) => async () => {
     const response = await publishRelease({ id });
@@ -314,8 +332,8 @@ const ReleaseDetailsLayout = ({
                     size="S"
                     variant="default"
                     onClick={handlePublishRelease(release.id.toString())}
-                    loading={isPublishing}
-                    disabled={release.actions.meta.count === 0}
+                    loading={isPublishing || isValidationLoading}
+                    disabled={isPublishDisabled}
                   >
                     {formatMessage({
                       id: 'content-releases.header.actions.publish',
@@ -367,9 +385,19 @@ const getGroupByOptionLabel = (value: (typeof GROUP_BY_OPTIONS)[number]) => {
 
 interface ReleaseDetailsBodyProps {
   releaseId: string;
+  validationData?: {
+    isValid: boolean;
+    actionValidations: ActionValidationItem[];
+    summary: ReleaseValidationSummary;
+  } | null;
+  isValidationLoading: boolean;
 }
 
-const ReleaseDetailsBody = ({ releaseId }: ReleaseDetailsBodyProps) => {
+const ReleaseDetailsBody = ({
+  releaseId,
+  validationData,
+  isValidationLoading,
+}: ReleaseDetailsBodyProps) => {
   const { formatMessage } = useIntl();
   const [{ query }, setQuery] = useQueryParams<GetReleaseActionsQueryParams>();
   const { toggleNotification } = useNotification();
@@ -549,9 +577,29 @@ const ReleaseDetailsBody = ({ releaseId }: ReleaseDetailsBodyProps) => {
 
   const options = hasI18nEnabled ? GROUP_BY_OPTIONS : GROUP_BY_OPTIONS_NO_LOCALE;
 
+  const getValidationForAction = (actionId: ReleaseAction['id']) => {
+    if (!validationData?.actionValidations) {
+      return undefined;
+    }
+    return validationData.actionValidations.find(
+      (av) => av.actionId === actionId
+    )?.validation;
+  };
+
+  const defaultSummary: ReleaseValidationSummary = {
+    total: release?.actions.meta.count || 0,
+    ready: 0,
+    blocked: 0,
+  };
+
   return (
     <Layouts.Content>
       <Flex gap={4} direction="column" alignItems="stretch">
+        <ValidationSummaryPanel
+          summary={validationData?.summary || defaultSummary}
+          isValid={validationData?.isValid ?? true}
+          isLoading={isValidationLoading}
+        />
         <Flex>
           <SingleSelect
             placeholder={groupByLabel}
@@ -649,6 +697,7 @@ const ReleaseDetailsBody = ({ releaseId }: ReleaseDetailsBodyProps) => {
                                 schema={contentTypes?.[contentType.uid]}
                                 entry={entry}
                                 status={status}
+                                validation={getValidationForAction(id)}
                               />
                             </Td>
                             <Td>
@@ -712,6 +761,16 @@ const ReleaseDetailsPage = () => {
       skip: !releaseId,
     }
   );
+  const {
+    data: validationData,
+    isLoading: isValidationLoading,
+    isSuccess: isValidationSuccess,
+  } = useGetReleaseValidationCheckQuery(
+    { id: releaseId! },
+    {
+      skip: !releaseId,
+    }
+  );
   const { data: dataTimezone, isLoading: isLoadingTimezone } = useGetReleaseSettingsQuery();
   const [updateRelease, { isLoading: isSubmittingForm }] = useUpdateReleaseMutation();
   const [deleteRelease] = useDeleteReleaseMutation();
@@ -733,11 +792,14 @@ const ReleaseDetailsPage = () => {
 
   const toggleWarningSubmit = () => setWarningSubmit((prevState) => !prevState);
 
+  const validation = isValidationSuccess && validationData?.data;
+
   if (isLoadingDetails || isLoadingTimezone) {
     return (
       <ReleaseDetailsLayout
         toggleEditReleaseModal={toggleEditReleaseModal}
         toggleWarningSubmit={toggleWarningSubmit}
+        isValidationLoading={isValidationLoading}
       >
         <Page.Loading />
       </ReleaseDetailsLayout>
@@ -817,8 +879,14 @@ const ReleaseDetailsPage = () => {
     <ReleaseDetailsLayout
       toggleEditReleaseModal={toggleEditReleaseModal}
       toggleWarningSubmit={toggleWarningSubmit}
+      validationData={validation}
+      isValidationLoading={isValidationLoading}
     >
-      <ReleaseDetailsBody releaseId={releaseId} />
+      <ReleaseDetailsBody
+        releaseId={releaseId}
+        validationData={validation}
+        isValidationLoading={isValidationLoading}
+      />
       <ReleaseModal
         open={releaseModalShown}
         handleClose={toggleEditReleaseModal}

@@ -20,6 +20,7 @@ import type {
   GetRelease,
   PublishRelease,
   MapEntriesToReleases,
+  GetReleaseValidationCheck,
 } from '../../../shared/contracts/releases';
 import type { GetSettings, UpdateSettings } from '../../../shared/contracts/settings';
 import type { EndpointDefinition } from '@reduxjs/toolkit/query';
@@ -417,6 +418,21 @@ const releaseApi = adminApi
           },
           invalidatesTags: [{ type: 'ReleaseSettings' }, 'UpcomingReleasesList'],
         }),
+        getReleaseValidationCheck: build.query<
+          GetReleaseValidationCheck.Response,
+          GetReleaseValidationCheck.Request['params']
+        >({
+          query({ id }) {
+            return {
+              url: `/content-releases/${id}/validation-check`,
+              method: 'GET',
+            };
+          },
+          providesTags: (result, error, arg) => [
+            { type: 'Release' as const, id: arg.id },
+            { type: 'ReleaseAction', id: 'LIST' },
+          ],
+        }),
       };
     },
   });
@@ -437,6 +453,7 @@ const {
   useGetMappedEntriesInReleasesQuery,
   useGetReleaseSettingsQuery,
   useUpdateReleaseSettingsMutation,
+  useGetReleaseValidationCheckQuery,
 } = releaseApi;
 
 export {
@@ -455,5 +472,6 @@ export {
   useGetMappedEntriesInReleasesQuery,
   useGetReleaseSettingsQuery,
   useUpdateReleaseSettingsMutation,
+  useGetReleaseValidationCheckQuery,
   releaseApi,
 };
