@@ -1,7 +1,7 @@
 import type Koa from 'koa';
 import { errors } from '@strapi/utils';
 import type { Schema } from '@strapi/types';
-import { RELEASE_MODEL_UID, RELEASE_ACTION_MODEL_UID } from '../constants';
+import { RELEASE_MODEL_UID } from '../constants';
 import { validateRelease, validatefindByDocumentAttachedParams } from './validation/release';
 import type {
   CreateRelease,
@@ -13,9 +13,8 @@ import type {
   GetReleases,
   MapEntriesToReleases,
 } from '../../../shared/contracts/releases';
-import type { ReleaseAction, ReleaseActionValidation } from '../../../shared/contracts/release-actions';
 import type { UserInfo } from '../../../shared/types';
-import { getService, getEntryValidation } from '../utils';
+import { getService } from '../utils';
 
 type ReleaseWithPopulatedActions = Release & { actions: { count: number } };
 
@@ -293,97 +292,10 @@ const releaseController = {
       throw new errors.ValidationError('Release already published');
     }
 
-    const releaseActions = await strapi.db.query(RELEASE_ACTION_MODEL_UID).findMany({
-      where: {
-        release: releaseId,
-      },
-      populate: {
-        release: {
-          select: ['id'],
-        },
-      },
-    });
-
-    if (releaseActions.length === 0) {
-      ctx.body = {
-        data: {
-          isValid: true,
-          checks: [],
-          summary: {
-            total: 0,
-            ready: 0,
-            blocked: 0,
-          },
-        },
-      };
-      return;
-    }
-
-    const actionValidations: Array<{
-      actionId: ReleaseAction['id'];
-      contentType: ReleaseAction['contentType'];
-      entryDocumentId: ReleaseAction['entryDocumentId'];
-      locale?: string;
-      type: ReleaseAction['type'];
-      validation: ReleaseActionValidation;
-    }> = [];
-
-    for (const action of releaseActions) {
-      if (action.type === 'unpublish') {
-        actionValidations.push({
-          actionId: action.id,
-          contentType: action.contentType,
-          entryDocumentId: action.entryDocumentId,
-          locale: action.locale,
-          type: action.type,
-          validation: {
-            isValid: true,
-            checks: [
-              {
-                type: 'fields',
-                label: 'Unpublish action',
-                isValid: true,
-                message: 'Unpublish actions do not require validation.',
-              },
-            ],
-          },
-        });
-        continue;
-      }
-
-      const validation = await getEntryValidation(
-        {
-          contentType: action.contentType,
-          documentId: action.entryDocumentId,
-          locale: action.locale,
-        },
-        { strapi }
-      );
-
-      actionValidations.push({
-        actionId: action.id,
-        contentType: action.contentType,
-        entryDocumentId: action.entryDocumentId,
-        locale: action.locale,
-        type: action.type,
-        validation,
-      });
-    }
-
-    const readyCount = actionValidations.filter((av) => av.validation.isValid).length;
-    const blockedCount = actionValidations.filter((av) => !av.validation.isValid).length;
-    const isValid = blockedCount === 0;
+    const validationResult = await releaseService.validateRelease(releaseId);
 
     ctx.body = {
-      data: {
-        isValid,
-        actionValidations,
-        summary: {
-          total: actionValidations.length,
-          ready: readyCount,
-          blocked: blockedCount,
-        },
-      },
+      data: validationResult,
     };
   },
 
