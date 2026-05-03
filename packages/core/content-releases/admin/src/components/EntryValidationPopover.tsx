@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { FormErrors, FormValues } from '@strapi/admin/strapi-admin';
 import { unstable_useDocument } from '@strapi/content-manager/strapi-admin';
-import { Button, LinkButton, Flex, Typography, Popover } from '@strapi/design-system';
+import { Button, LinkButton, Flex, Typography, Popover, Badge } from '@strapi/design-system';
 import { CheckCircle, CrossCircle, ArrowsCounterClockwise, CaretDown } from '@strapi/icons';
 import { stringify } from 'qs';
 import { useIntl, MessageDescriptor } from 'react-intl';
@@ -13,12 +13,14 @@ import type {
   ReleaseAction,
   ReleaseActionEntry,
   Stage,
+  ValidationCheckItem,
+  ReleaseActionValidation,
 } from '../../../shared/contracts/release-actions';
 import type { Struct } from '@strapi/types';
 
 const StyledPopoverFlex = styled(Flex)`
   width: 100%;
-  max-width: 256px;
+  max-width: 320px;
 
   & > * {
     border-bottom: 1px solid ${({ theme }) => theme.colors.neutral150};
@@ -65,6 +67,7 @@ interface EntryValidationPopoverProps {
   };
   entry: ReleaseActionEntry;
   status: ReleaseAction['status'];
+  validation?: ReleaseActionValidation;
 }
 
 interface ValidationStatusProps {
@@ -328,11 +331,137 @@ const ReviewStageValidation = ({
   );
 };
 
+interface GenericCheckItemProps {
+  check: ValidationCheckItem;
+  kind?: string;
+  contentTypeUid?: string;
+  documentId?: string;
+  currentLocale?: string;
+}
+
+const GenericCheckItem = ({
+  check,
+  kind,
+  contentTypeUid,
+  documentId,
+  currentLocale,
+}: GenericCheckItemProps) => {
+  const { formatMessage } = useIntl();
+
+  const getCheckLabel = () => {
+    switch (check.type) {
+      case 'fields':
+        return formatMessage({
+          id: 'content-releases.pages.ReleaseDetails.entry-validation.fields',
+          defaultMessage: 'Fields',
+        });
+      case 'reviewStage':
+        return formatMessage({
+          id: 'content-releases.pages.ReleaseDetails.entry-validation.review-stage',
+          defaultMessage: 'Review stage',
+        });
+      case 'locales':
+        return formatMessage({
+          id: 'content-releases.pages.ReleaseDetails.entry-validation.locales',
+          defaultMessage: 'Locales',
+        });
+      case 'requiredLocale':
+        return check.label;
+      default:
+        return check.label;
+    }
+  };
+
+  const getEditLink = () => {
+    if (check.type === 'fields' && check.isValid === false) {
+      return (
+        <LinkButton
+          tag={Link}
+          to={{
+            pathname: `/content-manager/${kind === 'collectionType' ? 'collection-types' : 'single-types'}/${contentTypeUid}/${documentId}`,
+            search: currentLocale
+              ? stringify({
+                  plugins: {
+                    i18n: {
+                      locale: currentLocale,
+                    },
+                  },
+                })
+              : '',
+          }}
+          variant="secondary"
+          fullWidth
+          state={{ forceValidation: true }}
+        >
+          {formatMessage({
+            id: 'content-releases.pages.ReleaseDetails.entry-validation.fields.see-errors',
+            defaultMessage: 'See errors',
+          })}
+        </LinkButton>
+      );
+    }
+    return null;
+  };
+
+  return (
+    <Flex direction="column" gap={1} width="100%" padding={5}>
+      <Flex gap={2} width="100%" alignItems="center">
+        <Typography fontWeight="bold">{getCheckLabel()}</Typography>
+        {check.isValid ? (
+          <CheckCircle fill="success600" />
+        ) : (
+          <CrossCircle fill="danger600" />
+        )}
+      </Flex>
+      <Typography textColor="neutral600">{check.message}</Typography>
+      {check.details && Object.keys(check.details).length > 0 && (
+        <Flex gap={1} wrap="wrap">
+          {check.details.missingLocales && (
+            <Badge backgroundColor="danger100" textColor="danger700">
+              {formatMessage(
+                {
+                  id: 'content-releases.pages.ReleaseDetails.entry-validation.locales.missing',
+                  defaultMessage: 'Missing: {locales}',
+                },
+                { locales: check.details.missingLocales.join(', ') }
+              )}
+            </Badge>
+          )}
+          {check.details.invalidLocales && (
+            <Badge backgroundColor="warning100" textColor="warning700">
+              {formatMessage(
+                {
+                  id: 'content-releases.pages.ReleaseDetails.entry-validation.locales.invalid',
+                  defaultMessage: 'Invalid: {locales}',
+                },
+                { locales: check.details.invalidLocales.join(', ') }
+              )}
+            </Badge>
+          )}
+          {check.details.entryStage && check.details.requiredStage && (
+            <Badge backgroundColor="alternative100" textColor="alternative700">
+              {formatMessage(
+                {
+                  id: 'content-releases.pages.ReleaseDetails.entry-validation.stage-info',
+                  defaultMessage: 'Current: {current} → Required: {required}',
+                },
+                { current: check.details.entryStage, required: check.details.requiredStage }
+              )}
+            </Badge>
+          )}
+        </Flex>
+      )}
+      {getEditLink()}
+    </Flex>
+  );
+};
+
 export const EntryValidationPopover = ({
   schema,
   entry,
   status,
   action,
+  validation,
 }: EntryValidationPopoverProps) => {
   const { validate, isLoading } = unstable_useDocument(
     {
@@ -354,10 +483,45 @@ export const EntryValidationPopover = ({
   const requiredStage = schema?.stageRequiredToPublish;
   const entryStage = entry.strapi_stage;
 
+  // Calculate overall validation status
+  const hasValidationErrors = validation
+    ? !validation.isValid
+    : hasErrors || (requiredStage && requiredStage.id !== entryStage?.id);
+
   if (isLoading) {
     return null;
   }
 
+  // If we have detailed validation data, use it to render all checks
+  if (validation && validation.checks.length > 0) {
+    return (
+      <Popover.Root>
+        <EntryStatusTrigger
+          action={action}
+          status={status}
+          hasErrors={!validation.isValid}
+          requiredStage={requiredStage}
+          entryStage={entryStage}
+        />
+        <Popover.Content>
+          <StyledPopoverFlex direction="column">
+            {validation.checks.map((check, index) => (
+              <GenericCheckItem
+                key={`${check.type}-${index}`}
+                check={check}
+                kind={schema?.kind}
+                contentTypeUid={schema?.uid}
+                documentId={entry.documentId}
+                currentLocale={check.details?.locale || entry.locale}
+              />
+            ))}
+          </StyledPopoverFlex>
+        </Popover.Content>
+      </Popover.Root>
+    );
+  }
+
+  // Fallback to the original behavior
   return (
     <Popover.Root>
       <EntryStatusTrigger

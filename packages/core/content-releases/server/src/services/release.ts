@@ -12,9 +12,13 @@ import type {
   Release,
   DeleteRelease,
 } from '../../../shared/contracts/releases';
-import type { ReleaseAction } from '../../../shared/contracts/release-actions';
+import type { ReleaseAction, ReleaseActionValidation } from '../../../shared/contracts/release-actions';
 import type { UserInfo } from '../../../shared/types';
-import { getService, getPublishOrderForContentTypes } from '../utils';
+import {
+  getService,
+  getPublishOrderForContentTypes,
+  getEntryValidation,
+} from '../utils';
 
 const createReleaseService = ({ strapi }: { strapi: Core.Strapi }) => {
   const dispatchWebhook = (
@@ -72,6 +76,106 @@ const createReleaseService = ({ strapi }: { strapi: Core.Strapi }) => {
     }
 
     return formattedActions;
+  };
+
+  /**
+   * Perform preflight validation check for a release before publishing.
+   * This validates:
+   * - Field validation for each entry (publish actions only)
+   * - Review workflow stage requirements (publish actions only)
+   * - Locale availability and validation (for i18n content types, publish actions only)
+   *
+   * Unpublish actions are always considered valid since they don't require
+   * field validation or review stage checks.
+   */
+  const validateRelease = async (releaseId: Release['id']): Promise<{
+    isValid: boolean;
+    actionValidations: Array<{
+      actionId: ReleaseAction['id'];
+      contentType: ReleaseAction['contentType'];
+      entryDocumentId: ReleaseAction['entryDocumentId'];
+      locale?: string;
+      type: ReleaseAction['type'];
+      validation: ReleaseActionValidation;
+    }>;
+    summary: {
+      total: number;
+      ready: number;
+      blocked: number;
+    };
+  }> => {
+    const actions = (await strapi.db.query(RELEASE_ACTION_MODEL_UID).findMany({
+      where: {
+        release: {
+          id: releaseId,
+        },
+      },
+    })) as ReleaseAction[];
+
+    if (actions.length === 0) {
+      return {
+        isValid: true,
+        actionValidations: [],
+        summary: { total: 0, ready: 0, blocked: 0 },
+      };
+    }
+
+    const actionValidations = await Promise.all(
+      actions.map(async (action) => {
+        if (action.type === 'unpublish') {
+          return {
+            actionId: action.id,
+            contentType: action.contentType,
+            entryDocumentId: action.entryDocumentId,
+            locale: action.locale,
+            type: action.type,
+            validation: {
+              isValid: true,
+              checks: [
+                {
+                  type: 'fields',
+                  label: 'Unpublish action',
+                  isValid: true,
+                  message: 'Unpublish actions do not require validation.',
+                },
+              ],
+            },
+          };
+        }
+
+        const validation = await getEntryValidation(
+          {
+            contentType: action.contentType,
+            documentId: action.entryDocumentId,
+            locale: action.locale,
+          },
+          { strapi }
+        );
+
+        return {
+          actionId: action.id,
+          contentType: action.contentType,
+          entryDocumentId: action.entryDocumentId,
+          locale: action.locale,
+          type: action.type,
+          validation,
+        };
+      })
+    );
+
+    const ready = actionValidations.filter((av) => av.validation.isValid).length;
+    const blocked = actionValidations.filter((av) => !av.validation.isValid).length;
+    const isValid = blocked === 0;
+
+    return {
+      isValid,
+      actionValidations,
+      summary: {
+        total: actions.length,
+        ready,
+        blocked,
+      },
+    };
   };
 
   return {
@@ -292,6 +396,15 @@ const createReleaseService = ({ strapi }: { strapi: Core.Strapi }) => {
           try {
             strapi.log.info(`[Content Releases] Starting to publish release ${lockedRelease.name}`);
 
+            const validation = await validateRelease(releaseId);
+
+            if (!validation.isValid) {
+              const blockedCount = validation.summary.blocked;
+              throw new errors.ValidationError(
+                `Cannot publish: ${blockedCount} ${blockedCount === 1 ? 'entry' : 'entries'} failed validation. Please fix the validation issues before publishing.`
+              );
+            }
+
             const formattedActions = await getFormattedActions(releaseId);
 
             // Publish content types in dependency order so that when entity A has a relation
@@ -364,41 +477,30 @@ const createReleaseService = ({ strapi }: { strapi: Core.Strapi }) => {
       return release;
     },
 
+    /**
+     * Perform preflight validation check for a release.
+     * Returns detailed validation results for each action and a summary.
+     * This is used by:
+     * - publish() method to block publishing if validation fails
+     * - updateReleaseStatus() to compute the release status
+     * - validationCheck controller for frontend display
+     */
+    async validateRelease(releaseId: Release['id']) {
+      return validateRelease(releaseId);
+    },
+
     async updateReleaseStatus(releaseId: Release['id']) {
-      const releaseActionService = getService('release-action', { strapi });
+      const validation = await validateRelease(releaseId);
 
-      const [totalActions, invalidActions] = await Promise.all([
-        releaseActionService.countActions({
-          filters: {
-            release: releaseId,
-          },
-        }),
-        releaseActionService.countActions({
-          filters: {
-            release: releaseId,
-            isEntryValid: false,
-          },
-        }),
-      ]);
+      const { total, blocked } = validation.summary;
 
-      if (totalActions > 0) {
-        if (invalidActions > 0) {
-          return strapi.db.query(RELEASE_MODEL_UID).update({
-            where: {
-              id: releaseId,
-            },
-            data: {
-              status: 'blocked',
-            },
-          });
-        }
-
+      if (total > 0) {
         return strapi.db.query(RELEASE_MODEL_UID).update({
           where: {
             id: releaseId,
           },
           data: {
-            status: 'ready',
+            status: blocked > 0 ? 'blocked' : 'ready',
           },
         });
       }

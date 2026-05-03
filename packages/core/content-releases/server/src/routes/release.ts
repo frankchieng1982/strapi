@@ -82,6 +82,22 @@ export default {
       },
     },
     {
+      method: 'GET',
+      path: '/:id/validation-check',
+      handler: 'release.validationCheck',
+      config: {
+        policies: [
+          'admin::isAuthenticatedAdmin',
+          {
+            name: 'admin::hasPermissions',
+            config: {
+              actions: ['plugin::content-releases.read'],
+            },
+          },
+        ],
+      },
+    },
+    {
       method: 'PUT',
       path: '/:id',
       handler: 'release.update',

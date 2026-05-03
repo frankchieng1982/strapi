@@ -278,6 +278,27 @@ const releaseController = {
     };
   },
 
+  async validationCheck(ctx: Koa.Context) {
+    const releaseId: string = ctx.params.id;
+
+    const releaseService = getService('release', { strapi });
+    const release = await releaseService.findOne(releaseId);
+
+    if (!release) {
+      throw new errors.NotFoundError(`Release not found for id: ${releaseId}`);
+    }
+
+    if (release.releasedAt) {
+      throw new errors.ValidationError('Release already published');
+    }
+
+    const validationResult = await releaseService.validateRelease(releaseId);
+
+    ctx.body = {
+      data: validationResult,
+    };
+  },
+
   async publish(ctx: Koa.Context) {
     const id: PublishRelease.Request['params']['id'] = ctx.params.id;
 
